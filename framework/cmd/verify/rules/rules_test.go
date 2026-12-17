@@ -1240,3 +1240,83 @@ func Good(job ports.JobModel) bool {
 	}
 	assert.Equal(t, 4, raw)
 }
+
+func TestVerifier_SQLAntValidAndInvalid(t *testing.T) {
+	tmpDir := t.TempDir()
+	portsDir := filepath.Join(tmpDir, "internal", "ports")
+	repoDir := filepath.Join(tmpDir, "internal", "adapters", "database", "postgres", "repository", "example")
+	require.NoError(t, os.MkdirAll(portsDir, 0755))
+	require.NoError(t, os.MkdirAll(repoDir, 0755))
+
+	domainSrc := `package ports
+
+import "github.com/skudra-go/ant"
+
+type Example struct {
+	ant.Base
+	Name string
+}
+
+var Examples = ant.Fields[Example]()
+`
+	require.NoError(t, os.WriteFile(filepath.Join(portsDir, "domain.go"), []byte(domainSrc), 0644))
+
+	validRepoSrc := `package example
+
+import (
+	"context"
+	"example/internal/ports"
+	"github.com/skudra-go/ant"
+)
+
+type Repository struct {
+	db any
+}
+
+func (r Repository) Get(ctx context.Context, id int64) (ports.Example, error) {
+	_ = ant.Eq(&ports.Examples.ID, id)
+	return ports.Example{}, nil
+}
+
+func (r Repository) Helper(foo interface{ Collection(string) }) {
+	foo.Collection("x")
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "repository.go"), []byte(validRepoSrc), 0644))
+
+	verifier := NewVerifier()
+	require.NoError(t, verifier.VerifyPath(tmpDir))
+	assert.Empty(t, verifier.Violations())
+
+	invalidRepoSrc := `package example
+
+import (
+	"context"
+	"example/internal/ports"
+	"github.com/skudra-go/ant"
+)
+
+type query interface {
+	Where(cond ...any) query
+	OrderBy(col any) query
+}
+
+func Bad(ctx context.Context, q query) {
+	_ = ant.Eq("name", "a")
+	_ = q.Where("age > ?", 18).OrderBy("created_at")
+	_ = ports.Examples
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "repository.go"), []byte(invalidRepoSrc), 0644))
+
+	verifier2 := NewVerifier()
+	require.NoError(t, verifier2.VerifyPath(tmpDir))
+
+	var sqlViolations int
+	for _, v := range verifier2.Violations() {
+		if v.Category == "SQL / ant" {
+			sqlViolations++
+		}
+	}
+	assert.Equal(t, 3, sqlViolations)
+}

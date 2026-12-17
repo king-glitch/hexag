@@ -44,7 +44,7 @@ mkdir -p "$DEST_DIR"
 
 # Copy every template file, including AGENTS.md — same {{MODULE_PATH}} pass
 # handles it, so structure/naming/style stay identical across projects.
-(cd "$TEMPLATE_DIR" && find . -type f) | while read -r rel; do
+(cd "$TEMPLATE_DIR" && find . -path './variants' -prune -o -type f -print) | while read -r rel; do
   mkdir -p "$DEST_DIR/$(dirname "$rel")"
   sed \
     -e "s|{{MODULE_PATH}}|$MODULE_PATH|g" \

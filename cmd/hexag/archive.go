@@ -46,6 +46,9 @@ func loadTemplateFiles() ([]templateFile, error) {
 			continue
 		}
 		cleanPath = strings.TrimPrefix(cleanPath, "/")
+		if strings.HasPrefix(filepath.Base(cleanPath), "._") {
+			continue
+		}
 
 		if header.Typeflag == tar.TypeDir {
 			files = append(files, templateFile{

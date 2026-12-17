@@ -253,7 +253,7 @@ func (v *Verifier) checkAST(filePath string, f *ast.File) {
 	isInternal := isInternalPath(slashPath)
 	isServiceDir := strings.Contains(slashPath, "/services/")
 	isEndpointDir := strings.Contains(slashPath, "/adapters/endpoint/")
-	isDatabaseDir := strings.Contains(slashPath, "/adapters/database/")
+	isMongoDatabaseDir := strings.Contains(slashPath, "/adapters/database/mongo/")
 	isPortsDomain := strings.HasSuffix(slashPath, "internal/ports/domain.go")
 	isPortsDir := strings.Contains(slashPath, "/internal/ports/") && !strings.Contains(slashPath, "/internal/ports/mocks/")
 	isConstantDir := strings.Contains(slashPath, "/internal/core/constant/") ||
@@ -261,12 +261,20 @@ func (v *Verifier) checkAST(filePath string, f *ast.File) {
 		strings.Contains(slashPath, "/constant/") ||
 		strings.Contains(slashPath, "/constants/")
 
+	antAlias := ""
 	importedPackages := make(map[string]bool)
 	for _, imp := range f.Imports {
+		pathVal := strings.Trim(imp.Path.Value, `"`)
+		if pathVal == "github.com/skudra-go/ant" {
+			if imp.Name == nil {
+				antAlias = "ant"
+			} else if imp.Name.Name != "_" && imp.Name.Name != "." {
+				antAlias = imp.Name.Name
+			}
+		}
 		if imp.Name != nil {
 			importedPackages[imp.Name.Name] = true
 		} else {
-			pathVal := strings.Trim(imp.Path.Value, `"`)
 			parts := strings.Split(pathVal, "/")
 			last := parts[len(parts)-1]
 			importedPackages[last] = true
@@ -312,7 +320,7 @@ func (v *Verifier) checkAST(filePath string, f *ast.File) {
 			v.checkFuncDecl(filePath, node, isInternal, isServiceDir, isEndpointDir, isPortsDomain)
 
 		case *ast.CallExpr:
-			v.checkCallExpr(filePath, node, isInternal, isServiceDir, isEndpointDir, isDatabaseDir, importedPackages)
+			v.checkCallExpr(filePath, node, isInternal, isServiceDir, isEndpointDir, isMongoDatabaseDir, antAlias, importedPackages)
 
 		case *ast.BinaryExpr:
 			v.checkBinaryExpr(filePath, node, isInternal, isServiceDir)
@@ -941,7 +949,7 @@ func (v *Verifier) checkStructAccessorConsistency(filePath string, structFields 
 }
 
 
-func (v *Verifier) checkCallExpr(filePath string, call *ast.CallExpr, isInternal, isServiceDir, isEndpointDir, isDatabaseDir bool, importedPackages map[string]bool) {
+func (v *Verifier) checkCallExpr(filePath string, call *ast.CallExpr, isInternal, isServiceDir, isEndpointDir, isMongoDatabaseDir bool, antAlias string, importedPackages map[string]bool) {
 	pos := v.fset.Position(call.Pos())
 
 	// time.Now() is checked per-function in checkTimeNow, not per-call here.
@@ -959,8 +967,8 @@ func (v *Verifier) checkCallExpr(filePath string, call *ast.CallExpr, isInternal
 		}
 	}
 
-	// Check hardcoded db.Collection("...") in database repositories
-	if isDatabaseDir {
+	// Check hardcoded db.Collection("...") in Mongo database repositories
+	if isMongoDatabaseDir {
 		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Collection" && len(call.Args) > 0 {
 			if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
 				v.addViolation(
@@ -972,6 +980,11 @@ func (v *Verifier) checkCallExpr(filePath string, call *ast.CallExpr, isInternal
 				)
 			}
 		}
+	}
+
+	// Check raw column/query string literals in ant calls
+	if isInternal && antAlias != "" {
+		v.checkAntStringLiterals(pos, call, antAlias)
 	}
 
 	// Check abbreviated getter method calls (e.g. .GetConnectionRepo())
@@ -1736,5 +1749,54 @@ func isBuiltinGoType(t string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+var antProbeCallNames = map[string]bool{
+	"Eq": true, "Ne": true, "Gt": true, "Gte": true, "Lt": true, "Lte": true,
+	"Between": true, "In": true, "NotIn": true, "Like": true, "ILike": true,
+	"IsNull": true, "IsNotNull": true, "Set": true, "Inc": true,
+	"Contains": true, "IContains": true, "StartsWith": true, "EndsWith": true,
+	"F": true,
+}
+
+var antQueryMethodNames = map[string]bool{
+	"Where": true, "OrderBy": true, "OrderByDesc": true,
+	"ThenBy": true, "ThenByDesc": true,
+	"Include": true, "IncludeOne": true, "OnConflict": true,
+}
+
+func (v *Verifier) checkAntStringLiterals(pos token.Position, call *ast.CallExpr, antAlias string) {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || len(call.Args) == 0 {
+		return
+	}
+
+	lit, isLit := call.Args[0].(*ast.BasicLit)
+	if !isLit || lit.Kind != token.STRING {
+		return
+	}
+
+	if recv, ok := sel.X.(*ast.Ident); ok && recv.Name == antAlias {
+		if antProbeCallNames[sel.Sel.Name] {
+			v.addViolation(
+				pos,
+				"SQL / ant",
+				"Columns in ant queries must be named via probes (&ports.<Models>.<Field>), never raw column/query strings.",
+				fmt.Sprintf("Raw string literal %s passed to %s.%s(...).", lit.Value, antAlias, sel.Sel.Name),
+				"Replace the string literal with a probe pointer (e.g. &ports.Examples.Name).",
+			)
+		}
+		return
+	}
+
+	if antQueryMethodNames[sel.Sel.Name] {
+		v.addViolation(
+			pos,
+			"SQL / ant",
+			"Columns in ant queries must be named via probes (&ports.<Models>.<Field>), never raw column/query strings.",
+			fmt.Sprintf("Raw string literal %s passed to .%s(...).", lit.Value, sel.Sel.Name),
+			"Replace the string literal with an ant condition/probe (e.g. ant.Eq(&ports.Examples.Name, ...)).",
+		)
 	}
 }

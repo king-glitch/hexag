@@ -10,7 +10,7 @@ bruno:
 	go run ./cmd/hexag bruno -api-md docs/API.md
 
 package-template:
-	tar -czf cmd/hexag/template.tar.gz -C template .
+	COPYFILE_DISABLE=1 tar -czf cmd/hexag/template.tar.gz -C template .
 
 install: package-template
 	go install ./cmd/hexag

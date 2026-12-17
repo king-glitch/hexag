@@ -1,6 +1,6 @@
 # hexag
 
-A modular, zero-magic hexagonal architecture framework for Go 1.26+ services backed by MongoDB and Fiber.
+A modular, zero-magic hexagonal architecture framework for Go 1.27+ services backed by MongoDB or PostgreSQL (`ant`) and Fiber.
 
 `hexag` provides domain-agnostic infrastructure across pure hexagonal layers. Downstream services depend inward on interfaces, while domain business logic remains 100% pure and decoupled from transport and storage adapters.
 
@@ -20,6 +20,7 @@ A modular, zero-magic hexagonal architecture framework for Go 1.26+ services bac
   - [`framework/api/shared/env`](#frameworkapisharedenv)
   - [`framework/api/http`](#frameworkapihttp)
   - [`framework/mongo`](#frameworkmongo)
+  - [`framework/sql`](#frameworksql)
   - [`framework/queue`](#frameworkqueue)
   - [`framework/cmd/mongogen`](#frameworkcmdmongogen)
   - [`framework/cmd/brunogen`](#frameworkcmdbrunogen)
@@ -65,6 +66,7 @@ ServiceContext -> DB -> adapters -> services -> hexhttpx.New
 | `framework/api/shared/env` | Generic `env:"..."` struct parsing (`LoadEnv`, `LoadConfigFromEnv`) |
 | `framework/api/http` | Fiber setup (`hexhttpx.New`), CORS, request logger, validator, and transport (`Bind`, `BindQuery`, `RequestTime`, `NewSuccessResponse`) |
 | `framework/mongo` | Query field builders (`Field[T]`, `NewField`), transaction runner (`Runner`, `NewRunner`) |
+| `framework/sql` | Postgres/ant helpers: `Open`, `OpenPostgres`, `NewRunner` (`ant.InTx`), `MapNotFound`, `MigratePostgres`, `RunMigratePostgres` |
 | `framework/queue` | MongoDB queue repository, queue service, item lifecycle, worker executor, and indexes |
 | `framework/cmd/mongogen` | AST-based MongoDB type-safe query field generation |
 | `framework/cmd/brunogen` | AST-based Bruno API client collection and Markdown API reference (`docs/API.md`) generation |
@@ -312,6 +314,39 @@ func (r Repository) Create(ctx context.Context, m ports.ItemModel, at time.Time)
 
 ---
 
+### `framework/sql`
+
+PostgreSQL / SQL adapter built on `github.com/skudra-go/ant` and `pgx`.
+
+```go
+import (
+    hexsql "github.com/king-glitch/hexag/framework/sql"
+    "github.com/skudra-go/ant"
+)
+
+type DB struct {
+    ant.Context
+    Examples ant.Table[ports.Example]
+}
+
+// Open Postgres DB and wire transaction runner in commands/main.go
+db, err := hexsql.OpenPostgres[DB](ctx, config.DatabaseURL)
+txRunner := hexsql.NewRunner(db)
+
+// Map ant.ErrNotFound to domain sentinel in Repository
+example, err := r.db.Examples.NoTracking().Where(ant.Eq(&ports.Examples.ID, id)).First(ctx)
+if err != nil {
+    return ports.Example{}, errors.Wrap(hexsql.MapNotFound(err, ports.ErrExampleNotFound), "failed to find example")
+}
+
+// One-line migrate CLI in commands/migrate/main.go
+func main() {
+    hexsql.MigratePostgres[postgresadapter.DB]()
+}
+```
+
+---
+
 ### `framework/queue`
 
 MongoDB-backed asynchronous queue processing.
@@ -396,10 +431,11 @@ go run github.com/king-glitch/hexag/framework/cmd/verify
 The `hexag` CLI tool (`scripts/hexag` or symlinked `bin/hexag`) manages projects:
 
 ```bash
-# 1. Scaffold a brand new project
+# 1. Scaffold a brand new project (Mongo default, or Postgres with --db postgres)
 hexag new github.com/my-org/my-service ~/dev/my-service my_db
+hexag new --db postgres github.com/my-org/my-service ~/dev/my-service my_db
 
-# 2. Update AI agent standards (AGENTS.md, agent hooks, MEMORY.md) in an existing project
+# 2. Update AI agent standards (AGENTS.md, agent hooks, MEMORY.md, .codegraph) in an existing project
 hexag update ~/dev/my-service --all
 
 # 3. Generate Bruno collections and docs/API.md

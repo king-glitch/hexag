@@ -51,6 +51,8 @@ _hexag() {
                     ;;
                 new)
                     _arguments \
+                        '-db[database backend]:db:(mongo postgres)' \
+                        '-local[local hexag path]:directory:_files -/' \
                         '1:module-path:' \
                         '2:directory:_files -/'
                     ;;

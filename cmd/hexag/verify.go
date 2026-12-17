@@ -69,6 +69,7 @@ func verifyProject(absDir string, verbose bool) (*rules.Verifier, error) {
 
 	internalDir := filepath.Join(absDir, "internal")
 	templateInternalDir := filepath.Join(absDir, "template", "internal")
+	postgresTemplateInternalDir := filepath.Join(absDir, "template", "variants", "postgres", "internal")
 
 	var dirsToVerify []string
 	if info, err := os.Stat(internalDir); err == nil && info.IsDir() {
@@ -76,6 +77,9 @@ func verifyProject(absDir string, verbose bool) (*rules.Verifier, error) {
 	}
 	if info, err := os.Stat(templateInternalDir); err == nil && info.IsDir() {
 		dirsToVerify = append(dirsToVerify, templateInternalDir)
+	}
+	if info, err := os.Stat(postgresTemplateInternalDir); err == nil && info.IsDir() {
+		dirsToVerify = append(dirsToVerify, postgresTemplateInternalDir)
 	}
 
 	if len(dirsToVerify) == 0 {

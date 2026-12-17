@@ -5,6 +5,11 @@
 - Run `/caveman ultra` and `/ponytail ultra` before work; keep both active every response until the user says otherwise.
 - Be terse and implementation-focused.
 - Use installed skills/MCP before improvising.
+- Always use CodeGraph first to locate or understand code: the `codegraph_explore` MCP tool (pass `projectPath`), or
+  `codegraph explore "<symbols or question>"` in the shell. Grep/Read only for what CodeGraph does not answer. If
+  `.codegraph/` is missing, run `codegraph init` (or ask the user to install `codegraph` and run `codegraph init` if not installed).
+- When using Postgres/ant (`github.com/skudra-go/ant`), load the ant skill or read https://skudra.net/llms.txt before
+  writing ant code; never write ant from memory.
 - Go 1.27+; module `{{MODULE_PATH}}`; framework `github.com/king-glitch/hexag`; strict hexagonal architecture.
 - Never commit, tag, push, or create releases unless the user explicitly asks in the current conversation.
 - If repository state or user instructions conflict with this file, stop and ask.
@@ -42,7 +47,8 @@ If an example file was renamed or replaced, mirror the oldest verified sibling i
 | Port interface                | `internal/ports/service.go`, `internal/ports/repository.go`         |
 | Service                       | `internal/services/example/service.go`                              |
 | HTTP handler                  | `internal/adapters/endpoint/fiber/routes/example.go`                |
-| Mongo repository / indexes    | `internal/adapters/database/mongo/repository/example/`              |
+| Mongo / Postgres repository     | `internal/adapters/database/mongo/repository/example/` or `internal/adapters/database/postgres/repository/example/` |
+| Migrations (Postgres)         | `migrations/` (ant `diff` output, plain SQL)                        |
 | Wiring                        | `commands/main.go`, `internal/adapters/endpoint/fiber/handler.go`   |
 
 ### Verifier Blind Spots (check by hand)
@@ -51,9 +57,13 @@ If an example file was renamed or replaced, mirror the oldest verified sibling i
 - Handler file order per endpoint: Request, Response, method. Handlers hold no business rules.
 - Transactions: inner callback `ctx` on every inner call; wrap callback errors and the outer `Run` return.
 - Bearer tokens: `hexcrypto.HashToken(token)` before any DB read/write.
-- Domain models: `CollectionName()`, `WithBase(...)`, `MarshalJSON()` via `modelbase.MarshalOmitBase(...)`.
+- Domain models (Mongo): `CollectionName()`, `WithBase(...)`, `MarshalJSON()` via `modelbase.MarshalOmitBase(...)`.
+- Domain models (Postgres/ant): plain structs embedding `ant.Base`; indexes, keys and relations only in `Configure`.
+- Postgres/ant queries: columns named only through probes (`&ports.<Models>.<Field>`), never column-name strings; no
+  `UPDATE`/`DELETE` without a condition; read paths that do not save use `NoTracking`; batch relations with `Include`,
+  never a query per row.
 - Every `errors.Wrap` message names the failed action.
-- Generated files untouched; `make generate` / `make mockery` / `make bruno` ran when needed.
+- Generated files untouched; `make generate` (Mongo) / `make migrate-diff` (Postgres) / `make mockery` / `make bruno` ran when needed.
 - No comments that restate code.
 
 ---
@@ -71,7 +81,9 @@ Agents drift toward generic Go idioms. Each violation causes task rejection.
 | **Dependencies**     | `s.deps.GetConnectionRepo()`, `s.deps.ConnectionRepo`, `s.deps.ConnectionRepository` | `s.deps.GetConnectionRepository()` (full-word getter)              |
 | **Nil Checks**       | `if s.us != nil`, `if t.brr != nil`                                         | None. Constructor injection guarantees non-nil                               |
 | **Tx Runner**        | `txRunner` field or constructor argument                                    | `s.GetTransactionRunner().Run(...)` via base service                         |
-| **Collections**      | `"users"`, `"user"`, `"subscriptions"`                                      | `ports.UserModel{}.CollectionName()` returning singular snake_case           |
+| **Collections (Mongo)** | `"users"`, `"user"`, `"subscriptions"`                                    | `ports.UserModel{}.CollectionName()` returning singular snake_case           |
+| **Tables / Columns (SQL)** | `"users"`, `"user_id"`, raw SQL strings naming columns                 | ant conventions for table names; probes (`&ports.Users.Name`) for columns; raw SQL only for what ant cannot express, in the repository |
+| **Database Access**  | `database/sql`, `pgx`, GORM, Ent, `mongo` in services or core                | `framework/mongo` or `framework/sql` (ant) only in `internal/adapters/database/` |
 | **Errors**           | `return err`, `_ = dep.Method(...)`, `_ = err`                              | `return errors.Wrap(err, "action context")`; handle every error              |
 | **Violations**       | `serr.AddError(...)` as a statement, then `return serr`                     | `return serr.AddError(...).AddError(...)`; `serr = serr.AddError(...)` in loops |
 | **Sentinels**        | `err == ports.ErrNotFound`, local `var errX = errors.New(...)`              | `errors.Is(err, ports.ErrX)`; sentinels only in `internal/ports/errors.go`   |
@@ -89,16 +101,17 @@ Agents drift toward generic Go idioms. Each violation causes task rejection.
 ## Architecture
 
 ```text
-HTTP/Mongo adapters -> project ports <- services
-                                    <- core
+HTTP/Database adapters -> project ports <- services
+                                       <- core
 services -> core + project ports
 ```
 
 - Adapters implement interfaces from `internal/ports`. All cross-boundary behavior uses interfaces.
-- Services/core depend inward. Services never import HTTP, Fiber, Mongo implementation, or adapter packages.
+- Services/core depend inward. Services never import HTTP, Fiber, Mongo/ant/pgx implementation, or adapter packages.
 - Core is pure and performs no I/O.
-- Ports import only stdlib, contract-required Mongo primitives (e.g. `bson.ObjectID`), and `hexag/framework/ports`.
-- One repository interface and implementation package per service, even across multiple collections.
+- Ports import only stdlib, `hexag/framework/ports`, and contract-required database primitives (`bson.ObjectID` for
+  Mongo; `github.com/skudra-go/ant` and `github.com/skudra-go/ant/dialect/postgres` for Postgres). Ports never run queries.
+- One repository interface and implementation package per service, even across multiple collections or tables.
 
 ---
 
@@ -110,7 +123,8 @@ services -> core + project ports
   `internal/adapters/database/mongo/user/repository.go`, `internal/core/domain/user/rules.go`).
 - Kebab-case only to disambiguate siblings that a role name cannot separate: `rule-billing.go` vs `rule-trial.go`.
   Banned: `user-service.go`, `create-user-handler.go`.
-- Routes: kebab-case `/api/v1/{service}/{resource-or-action}`. Mongo collections: singular snake_case.
+- Routes: kebab-case `/api/v1/{service}/{resource-or-action}`. Mongo collections: singular snake_case. SQL tables: ant's
+  default convention (snake_case plural of struct name: `BoardPin` is `board_pins`).
 
 ### Services & Injection
 
@@ -166,6 +180,7 @@ Framework-owned (`github.com/king-glitch/hexag`):
 | `framework/api/shared/env`        | Generic `env:"..."` loading (`LoadEnv`, `LoadConfigFromEnv`)                                                                                                          |
 | `framework/api/http`              | Fiber, CORS, logging, validation, transport (`Bind`, `BindQuery`, `RequestTime`, `NewSuccessResponse`), global error handling                                         |
 | `framework/mongo`                 | `Field[T]`, `NewField`, `GenerateBaseModel`, Mongo transaction runner                                                                                                 |
+| `framework/sql`                   | `Open`, `OpenPostgres`, `NewRunner` (ant transaction runner via `ant.InTx`), `MapNotFound`, `MigratePostgres`, `RunMigratePostgres`                                   |
 | `framework/queue`                 | Generic Mongo queue repository, queue service, executor, indexes                                                                                                      |
 | `framework/cmd/mongogen`          | Mongo field generation                                                                                                                                                |
 | `framework/cmd/brunogen`          | Bruno collection and API reference (`docs/API.md`) generation                                                                                                         |
@@ -182,12 +197,27 @@ Framework-owned (`github.com/king-glitch/hexag`):
 
 All domain models live in `internal/ports/domain.go`:
 
+### Mongo
+
 - Name `<Entity>Model`; no factories.
 - Embed `modelbase.ModelBase` first; add `modelbase.WithUserID` when user-scoped.
 - snake_case `json` and `bson` tags.
 - `CollectionName() string` returns a singular snake_case name.
 - `WithBase(hexports.ModelBase) <Entity>Model` sets `m.ModelBase = m.ModelBase.WithBase(base)`.
 - `MarshalJSON()` calls `modelbase.MarshalOmitBase(...)` directly.
+- Polymorphism: small interfaces (`GetID`, `GetType`) with concrete implementations.
+
+### Postgres (ant)
+
+- Name the struct after the entity (`Pin`, `BoardPin`); ant derives the table from it. No factories.
+- Embed `ant.Base` first (`ID int64`, `CreatedAt`, `UpdatedAt`); ant assigns the key and timestamps.
+- snake_case `json` tags. Column names come from ant conventions; use `ant:"..."` tags only for `unique`, `default=`,
+  `readonly`, `immutable`, `version`.
+- Nullable columns are pointers. Vectors are `postgres.Vector` with dimension set in `Configure`; string lists are
+  `[]string` (`text[]`).
+- One exported probe per model beside it: `var Pins = ant.Fields[Pin]()`.
+- `Configure(b *ant.ModelBuilder[T])` holds indexes, unique keys, relations, and `OnDelete`. HNSW and GIN indexes are
+  added in the migration SQL when `Configure` cannot express them.
 - Polymorphism: small interfaces (`GetID`, `GetType`) with concrete implementations.
 
 ---
@@ -241,9 +271,9 @@ func (p PlanType) IsValid() bool {
 ## Persistence, Security & Transactions
 
 - Pass `at time.Time` from HTTP through service to repository.
-- Repositories assign IDs/base timestamps: `Create` calls `GenerateBaseModel` immediately before `InsertOne`.
-  Handlers and services never generate IDs or timestamps.
-- Mutations return `(bson.ObjectID, error)`; reads return models by value `(ports.<Entity>Model, error)`.
+- Mongo: `Create` calls `hexmongo.GenerateBaseModel` immediately before `InsertOne`; mutations return `(bson.ObjectID, error)`, reads return `(ports.<Entity>Model, error)`.
+- Postgres (ant): ant assigns IDs and timestamps on insert; mutations return `(int64, error)`, reads return `(ports.<Entity>, error)`. Bulk writes use ant batch insert, `Upsert`, or `pgxext.Copy`; never a loop of single inserts. Map `ant.ErrNotFound` via `hexsql.MapNotFound(err, ports.ErrX)` in the repository; services never see ant errors.
+- Handlers and services never generate IDs or timestamps.
 - Repositories return plain `error`; services return `*serviceerrors.ServiceError`.
 - Hash bearer tokens with `hexcrypto.HashToken(token)` before any DB interaction.
 - Multi-write operations use `s.GetTransactionRunner().Run(ctx, func(ctx context.Context) error { ... })`, pass the
@@ -279,14 +309,9 @@ return serviceerrors.NewServiceError(
 
 ## Code Generation & Mocks
 
-- `internal/ports/domain.go` starts with:
-
-```go
-//go:generate go run github.com/king-glitch/hexag/framework/cmd/mongogen -file=domain.go -out=../adapters/database/mongo/models -pkg=models
-package ports
-```
-
-- Model change: `make generate`. Port change: `make mockery`. Route/handler change: `make bruno`.
+- Mongo: `internal/ports/domain.go` starts with `//go:generate go run github.com/king-glitch/hexag/framework/cmd/mongogen -file=domain.go -out=../adapters/database/mongo/models -pkg=models`. Model change: `make generate`.
+- Postgres (ant): no model code generation; ant reads the structs. Model change: `make migrate-diff NAME=<name>` (ant `diff` writes SQL into `migrations/`), review the SQL, then `make migrate`. Never edit an applied migration; add a new one. `make migrate-drift` must report no drift.
+- Port change: `make mockery`. Route/handler change: `make bruno`.
 - Never edit generated files: `internal/adapters/database/mongo/models/*.go`, mocks, `docs/bruno/**/*.bru`, `docs/API.md`.
 - Mocks target only project interfaces in `internal/ports` (`.mockery.yml`). Import framework mocks from
   `github.com/king-glitch/hexag/framework/ports/mocks`.

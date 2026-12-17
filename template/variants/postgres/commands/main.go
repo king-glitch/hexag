@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/joho/godotenv"
+	hexsql "github.com/king-glitch/hexag/framework/sql"
+	"github.com/rs/zerolog"
+
+	postgresadapter "{{MODULE_PATH}}/internal/adapters/database/postgres"
+	exampleadapter "{{MODULE_PATH}}/internal/adapters/database/postgres/repository/example"
+	fiberadapter "{{MODULE_PATH}}/internal/adapters/endpoint/fiber"
+	"{{MODULE_PATH}}/internal/adapters/endpoint/fiber/routes"
+	domaincontext "{{MODULE_PATH}}/internal/core/domain/context"
+	exampleservice "{{MODULE_PATH}}/internal/services/example"
+)
+
+func main() {
+	logger := zerolog.New(
+		&zerolog.ConsoleWriter{
+			Out: os.Stderr,
+		},
+	).With().Timestamp().Logger()
+
+	if err := godotenv.Load(); err != nil {
+		logger.Info().Msg("no .env file found, reading config from process environment")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	config, err := domaincontext.LoadConfigFromEnv()
+	if err != nil {
+		logger.Fatal().Err(err).Msg("failed to load config")
+	}
+
+	db, err := postgresadapter.Open(ctx, config.DatabaseURL)
+	if err != nil {
+		logger.Fatal().Err(err).Msg("failed to connect to postgres")
+	}
+
+	txRunner := hexsql.NewRunner(db)
+	serviceContext := domaincontext.New(config, logger, txRunner)
+
+	exampleRepository := exampleadapter.NewRepository(db)
+
+	es := exampleservice.NewService(serviceContext, exampleRepository)
+
+	app := fiberadapter.New(serviceContext, routes.NewExampleHandler(es))
+
+	serverErrors := make(chan error, 1)
+
+	go func() {
+		if err := app.Listen(":" + config.Port); err != nil {
+			serverErrors <- err
+		}
+		close(serverErrors)
+	}()
+
+	logger.Info().Str("port", config.Port).Msg("server started")
+
+	select {
+	case err, ok := <-serverErrors:
+		if ok && err != nil {
+			logger.Error().Err(err).Msg("server stopped unexpectedly")
+		}
+	case <-ctx.Done():
+		logger.Info().Msg("shutdown signal received")
+	}
+
+	stop()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	if err := app.ShutdownWithContext(shutdownCtx); err != nil {
+		logger.Error().Err(err).Msg("failed to gracefully shut down http server")
+	} else {
+		logger.Info().Msg("http server shut down")
+	}
+
+	if err := db.Close(); err != nil {
+		logger.Error().Err(err).Msg("failed to close postgres database")
+	} else {
+		logger.Info().Msg("postgres database closed")
+	}
+
+	logger.Info().Msg("shutdown complete")
+}

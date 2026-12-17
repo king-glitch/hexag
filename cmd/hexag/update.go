@@ -61,7 +61,11 @@ func runUpdate(args []string) error {
 
 	// 4. Optional: makefile
 	if *updateMakefile || *updateAll {
-		if makefileFile, err := getTemplateFile("makefile"); err == nil {
+		makefileTplPath := "makefile"
+		if _, err := os.Stat(filepath.Join(absDest, "internal", "adapters", "database", "postgres")); err == nil {
+			makefileTplPath = "variants/postgres/makefile"
+		}
+		if makefileFile, err := getTemplateFile(makefileTplPath); err == nil {
 			if err := os.WriteFile(filepath.Join(absDest, "makefile"), makefileFile.Content, 0644); err != nil {
 				return fmt.Errorf("failed to write makefile: %w", err)
 			}
@@ -96,6 +100,9 @@ func runUpdate(args []string) error {
 			fmt.Println("✓ created MEMORY.md")
 		}
 	}
+
+	// 7. CodeGraph index and .gitignore entry when missing
+	ensureCodegraph(absDest)
 
 	return nil
 }
