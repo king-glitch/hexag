@@ -17,27 +17,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HEXAG_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TEMPLATE_DIR="$HEXAG_ROOT/template"
 
-# IDE/OS artifacts (.idea, .vscode, .DS_Store, ...) aren't project content —
-# ignore them when deciding whether $DEST_DIR is "empty enough" to scaffold
-# into, so they don't have to be manually moved aside first.
-IGNORE_ENTRIES=(.idea .vscode .DS_Store .git .fleet)
+# Existing content is fine; only refuse when a template file would be overwritten.
+conflicts=()
+while read -r rel; do
+  [ "$rel" = "./.gitignore" ] && continue
+  if [ -e "$DEST_DIR/$rel" ]; then conflicts+=("${rel#./}"); fi
+done < <(cd "$TEMPLATE_DIR" && find . -path './variants' -prune -o -type f -print)
 
-if [ -e "$DEST_DIR" ]; then
-  real_entries=()
-  for entry in "$DEST_DIR"/* "$DEST_DIR"/.[!.]* "$DEST_DIR"/..?*; do
-    [ -e "$entry" ] || continue
-    name="$(basename "$entry")"
-    skip=false
-    for ignored in "${IGNORE_ENTRIES[@]}"; do
-      [ "$name" = "$ignored" ] && skip=true && break
-    done
-    $skip || real_entries+=("$name")
-  done
-
-  if [ "${#real_entries[@]}" -gt 0 ]; then
-    echo "error: $DEST_DIR already has project content: ${real_entries[*]}" >&2
-    exit 1
-  fi
+if [ "${#conflicts[@]}" -gt 0 ]; then
+  echo "error: $DEST_DIR already has files hexag needs to create (nothing was changed): ${conflicts[*]}" >&2
+  exit 1
 fi
 
 mkdir -p "$DEST_DIR"
@@ -45,6 +34,11 @@ mkdir -p "$DEST_DIR"
 # Copy every template file, including AGENTS.md — same {{MODULE_PATH}} pass
 # handles it, so structure/naming/style stay identical across projects.
 (cd "$TEMPLATE_DIR" && find . -path './variants' -prune -o -type f -print) | while read -r rel; do
+  if [ "$rel" = "./.gitignore" ] && [ -f "$DEST_DIR/.gitignore" ]; then
+    [ -z "$(tail -c1 "$DEST_DIR/.gitignore")" ] || echo >> "$DEST_DIR/.gitignore"
+    grep -vxFf "$DEST_DIR/.gitignore" "$TEMPLATE_DIR/$rel" >> "$DEST_DIR/.gitignore" || true
+    continue
+  fi
   mkdir -p "$DEST_DIR/$(dirname "$rel")"
   sed \
     -e "s|{{MODULE_PATH}}|$MODULE_PATH|g" \
@@ -55,8 +49,7 @@ done
 
 echo "scaffolded $DEST_DIR"
 
-echo "cp $DEST_DIR/.env.example $DEST_DIR/.env"
-cp "$DEST_DIR/.env.example" "$DEST_DIR/.env"
+[ -e "$DEST_DIR/.env" ] || cp "$DEST_DIR/.env.example" "$DEST_DIR/.env"
 
 (
   cd "$DEST_DIR"

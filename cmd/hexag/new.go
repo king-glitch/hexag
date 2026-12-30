@@ -2,20 +2,24 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 )
 
 func runNew(args []string) error {
-	fs := flag.NewFlagSet("new", flag.ContinueOnError)
-	localPath := fs.String("local", "", "Local hexag replacement path (optional for framework developers)")
-	dbType := fs.String("db", "mongo", "Database backend: mongo or postgres")
+	flags := flag.NewFlagSet("new", flag.ContinueOnError)
+	localPath := flags.String("local", "", "Local hexag replacement path (optional for framework developers)")
+	dbType := flags.String("db", "mongo", "Database backend: mongo or postgres")
 
-	if err := fs.Parse(args); err != nil {
+	if err := flags.Parse(args); err != nil {
 		return err
 	}
 
@@ -23,7 +27,7 @@ func runNew(args []string) error {
 		return fmt.Errorf("unsupported -db %q: must be mongo or postgres", *dbType)
 	}
 
-	positional := fs.Args()
+	positional := flags.Args()
 	if len(positional) < 2 {
 		return fmt.Errorf("usage: hexag new [--db mongo|postgres] <module-path> <dest-dir> [db-name]")
 	}
@@ -43,38 +47,24 @@ func runNew(args []string) error {
 		return fmt.Errorf("failed to resolve destination directory: %w", err)
 	}
 
-	// Check if directory exists and has non-ignored contents
-	ignoreMap := map[string]bool{
-		".idea":      true,
-		".vscode":    true,
-		".DS_Store":  true,
-		".git":       true,
-		".fleet":     true,
-		".codegraph": true,
-	}
-
-	if entries, err := os.ReadDir(absDest); err == nil && len(entries) > 0 {
-		var realEntries []string
-		for _, e := range entries {
-			if !ignoreMap[e.Name()] {
-				realEntries = append(realEntries, e.Name())
-			}
-		}
-		if len(realEntries) > 0 {
-			return fmt.Errorf("destination directory already has project content: %v", realEntries)
-		}
-	}
-
-	if err := os.MkdirAll(absDest, 0755); err != nil {
-		return fmt.Errorf("failed to create destination directory: %w", err)
-	}
-
 	rawFiles, err := loadTemplateFiles()
 	if err != nil {
 		return fmt.Errorf("failed to load template files: %w", err)
 	}
 
 	files := selectTemplateFiles(rawFiles, *dbType)
+
+	conflicts, err := findConflicts(absDest, files)
+	if err != nil {
+		return err
+	}
+	if len(conflicts) > 0 {
+		return fmt.Errorf("%s already has files hexag needs to create (nothing was changed): %s", absDest, strings.Join(conflicts, ", "))
+	}
+
+	if err := os.MkdirAll(absDest, 0755); err != nil {
+		return fmt.Errorf("failed to create destination directory: %w", err)
+	}
 
 	for _, f := range files {
 		targetPath := filepath.Join(absDest, f.Path)
@@ -110,6 +100,13 @@ func runNew(args []string) error {
 			}
 		}
 
+		if f.Path == ".gitignore" {
+			for _, line := range strings.Fields(contentStr) {
+				ensureGitignoreEntry(absDest, line)
+			}
+			continue
+		}
+
 		mode := f.Mode
 		if mode == 0 {
 			mode = 0644
@@ -122,8 +119,10 @@ func runNew(args []string) error {
 	// Copy .env.example to .env
 	envExPath := filepath.Join(absDest, ".env.example")
 	envPath := filepath.Join(absDest, ".env")
-	if envBytes, err := os.ReadFile(envExPath); err == nil {
-		_ = os.WriteFile(envPath, envBytes, 0644)
+	if _, err := os.Lstat(envPath); os.IsNotExist(err) {
+		if envBytes, err := os.ReadFile(envExPath); err == nil {
+			_ = os.WriteFile(envPath, envBytes, 0644)
+		}
 	}
 
 	fmt.Printf("Scaffolded %s (%s) for %s\n", absDest, *dbType, modulePath)
@@ -163,6 +162,27 @@ func runNew(args []string) error {
 		fmt.Printf("\nDone! Next steps:\n  cd %s\n  go build ./...\n  # edit internal/ports/domain.go\n  # make generate\n  # make verify\n", destDir)
 	}
 	return nil
+}
+
+// findConflicts lists existing paths the template would overwrite. Everything else in dest is left alone,
+// and .gitignore is merged instead.
+func findConflicts(dest string, files []templateFile) ([]string, error) {
+	var conflicts []string
+	for _, f := range files {
+		info, err := os.Lstat(filepath.Join(dest, f.Path))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to check %s: %w", f.Path, err)
+		}
+		if f.IsDir && info.IsDir() || f.Path == ".gitignore" && info.Mode().IsRegular() {
+			continue
+		}
+		conflicts = append(conflicts, f.Path)
+	}
+
+	return conflicts, nil
 }
 
 func selectTemplateFiles(rawFiles []templateFile, dbType string) []templateFile {
