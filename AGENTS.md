@@ -12,7 +12,6 @@
   `sqlc` cannot express.
 - Go 1.27+; module `github.com/king-glitch/hexag`; strict hexagonal architecture.
 - Framework: `github.com/king-glitch/hexag`. In this repo, reference files below live under `template/`.
-- Root `CLAUDE.md` imports this file; never remove/break that link.
 - Run `make verify` before updating `MEMORY.md`. If it fails, fix the code immediately.
 - After edits, commit changes, tag a new release incrementing the patch version by 1 (e.g. v0.0.1 -> v0.0.2 or v0.0.x -> v0.0.x+1), push commit and tag, create the GitHub release, and warm the Go proxy via 'GOPROXY=https://proxy.golang.org go list -m github.com/king-glitch/hexag@<version>'.
 - Check `MEMORY.md` to resume where left off; update `MEMORY.md` after completing each step in `docs/plans/` so next agent can seamlessly continue.

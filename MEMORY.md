@@ -38,6 +38,7 @@ Hand-off state for the next agent. Rules: `AGENTS.md`.
 - Review findings fixed (v0.0.49): `ServiceError.Stack` and `Violation.Stack` are never serialized and 5xx responses say only `internal server error` (the request logger keeps the full error, so register every sentinel a client must see); queue claims carry `lease_expires_at` (5 min, renewed every minute, cleared on settle) and expired leases return to `retry`, failing once attempts exceed the maximum; items stuck before v0.0.49 have no lease and stay untouched; `QueueRepository` gained `RenewLeases`; client pagination `amount` is capped at `transport.MaxAmount` (100); `BindQuery` returns a validation error for unparsable scalars and now binds uints and scalar slices.
 - `framework/ports` importing `bson` is accepted: it links only the bson codec (about 0.3 MB of a 28.8 MB Postgres binary), not the Mongo client, and moving it would break every Mongo project.
 - `hexag new` upgrades (v0.0.50): scaffolding runs `go get go@latest`, `go get -u -t ./...` and `go mod tidy`; template `go.mod` pins are only the offline fallback. The template no longer ships `.claude/settings.json` and `hexag update` no longer installs it; `hexag hook claude` stays for projects that already have the file.
+- v0.0.51: root `CLAUDE.md` removed on purpose, `AGENTS.md` is the only rules file; dependencies upgraded and the minimum Go version is now 1.27.5. The Go proxy can take a while to list a new tag, so `hexag new` from a fresh release may warn until it does.
 
 ## Hard-won facts
 
