@@ -31,6 +31,13 @@ func EnsureIndexes(ctx context.Context, db *mongo.Database) error {
 				},
 				Options: options.Index(),
 			},
+			{
+				Keys: bson.D{
+					Queue.Tag.Asc(),
+					Queue.LeaseExpiresAt.Asc(),
+				},
+				Options: options.Index().SetPartialFilterExpression(bson.D{Queue.LeaseExpiresAt.Exists(true)}),
+			},
 		},
 	); err != nil {
 		return errors.Wrap(err, "failed to ensure queue indexes")

@@ -180,6 +180,14 @@ func errorHandler(c fiber.Ctx, err error) error {
 		serviceErr = serviceerrors.NewServiceError(serviceerrors.ServiceErrorCodeInternal, err)
 	}
 
+	// The request logger records the full error; clients must not see internal details.
+	if statusCode >= fiber.StatusInternalServerError {
+		serviceErr = &serviceerrors.ServiceError{
+			Code:    serviceErr.Code,
+			Message: "internal server error",
+		}
+	}
+
 	if err := c.Status(statusCode).JSON(
 		transport.Response{
 			Data:   fiber.Map{},

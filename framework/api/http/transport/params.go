@@ -65,6 +65,9 @@ func ParseDateRange(ctx fiber.Ctx) (*time.Time, *time.Time, error) {
 	return from, to, nil
 }
 
+// MaxAmount caps the page size a client may request. A handler's own default may exceed it.
+const MaxAmount = 100
+
 type Params struct {
 	Page   int `json:"page"`
 	Amount int `json:"amount"`
@@ -145,7 +148,7 @@ func ParseParams(ctx fiber.Ctx) Params {
 	}
 
 	params.Page = params.SafePage()
-	params.Amount = params.SafeAmount()
+	params.Amount = min(params.SafeAmount(), MaxAmount)
 
 	if sorts := ctx.Query("sorts"); sorts != "" {
 		for _, sort := range strings.Split(sorts, ",") {

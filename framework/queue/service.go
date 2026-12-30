@@ -159,7 +159,17 @@ func (q Service) dequeue(
 		}
 	}
 
+	stopRenewing := q.renewLeases(settleCtx, items)
+	defer stopRenewing()
+
 	for _, item := range items {
+		// Only a claim whose worker died can pass the limit: a handled failure stops at maxAttempts below.
+		if item.Attempts > q.maxAttempts {
+			settle(item.Id, ports.ItemStatusFailed, "max attempts reached after worker lease expired")
+
+			continue
+		}
+
 		transformed, err := q.transformer.Transform(item)
 		if err != nil {
 			q.logger().Error().Err(err).Str("id", item.Id.Hex()).Msg("failed to transform queue item")
@@ -198,6 +208,37 @@ func (q Service) dequeue(
 	}
 
 	return nil
+}
+
+// renewLeases keeps the claimed items leased until the returned stop function is called.
+func (q Service) renewLeases(ctx context.Context, items []ports.QueueModel) func() {
+	if len(items) == 0 {
+		return func() {}
+	}
+
+	ids := make([]bson.ObjectID, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.Id)
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		ticker := time.NewTicker(leaseRenewInterval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := q.repository.RenewLeases(ctx, ids); err != nil && ctx.Err() == nil {
+					q.logger().Error().Err(err).Msg("failed to renew queue leases")
+				}
+			}
+		}
+	}()
+
+	return cancel
 }
 
 func (q Service) Dequeue(

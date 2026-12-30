@@ -47,3 +47,14 @@ func TestParsePaginationParamsContext(t *testing.T) {
 	_, err = app.Test(req3)
 	assert.NoError(t, err)
 }
+
+func TestParsePaginationParamsContext_CapsAmount(t *testing.T) {
+	app := fiber.New()
+	app.Get("/", func(c fiber.Ctx) error {
+		assert.Equal(t, transport.MaxAmount, transport.ParsePaginationParamsContext(c, 20).Amount)
+		return nil
+	})
+
+	_, err := app.Test(httptest.NewRequest(http.MethodGet, "/?amount=1000000", nil))
+	assert.NoError(t, err)
+}

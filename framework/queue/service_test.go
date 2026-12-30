@@ -64,3 +64,22 @@ func TestDequeueSettlesClaimedItemsAfterCancel(t *testing.T) {
 		repository.settled,
 	)
 }
+
+type exhaustedRepository struct {
+	settleRepository
+}
+
+func (r *exhaustedRepository) ClaimReadyItems(context.Context, string, time.Time, int) ([]ports.QueueModel, error) {
+	return []ports.QueueModel{{Attempts: 3}}, nil
+}
+
+func TestDequeueFailsItemThatKeepsKillingWorkers(t *testing.T) {
+	repository := &exhaustedRepository{}
+	service := NewService(stubContext{}, "test", repository, tagTransformer{}, WithMaxAttempts(2))
+
+	require.NoError(t, service.Dequeue(t.Context(), func(ports.QueueItem) error {
+		t.Error("handler must not run")
+		return nil
+	}))
+	assert.Equal(t, []ports.QueueItemStatus{ports.ItemStatusFailed}, repository.settled)
+}

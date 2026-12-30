@@ -10,6 +10,8 @@ import (
 type QueueRepository interface {
 	InsertItem(ctx context.Context, item QueueModel) (bson.ObjectID, error)
 	ClaimReadyItems(ctx context.Context, tag string, at time.Time, limit int) ([]QueueModel, error)
+	// RenewLeases extends the lease of every given item that is still dequeued.
+	RenewLeases(ctx context.Context, ids []bson.ObjectID) error
 	FindReadyItems(ctx context.Context, tag string, at time.Time, limit int) ([]QueueModel, error)
 	FindByID(ctx context.Context, id bson.ObjectID) (QueueModel, error)
 	FindByStatusAndAction(

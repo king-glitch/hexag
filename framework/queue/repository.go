@@ -23,6 +23,12 @@ var claimSort = bson.D{
 	Queue.Id.Asc(),
 }
 
+// A worker renews its leases every leaseRenewInterval, so only a dead worker lets one expire.
+const (
+	leaseDuration      = 5 * time.Minute
+	leaseRenewInterval = time.Minute
+)
+
 type Repository struct {
 	collection *mongo.Collection
 }
@@ -64,6 +70,11 @@ func (r Repository) ClaimReadyItems(
 		return nil, nil
 	}
 
+	if err := r.releaseExpiredLeases(ctx, tag); err != nil {
+		return nil, errors.Wrap(err, "failed to release expired queue leases")
+	}
+
+	leaseExpiresAt := time.Now().Add(leaseDuration)
 	filter := readyFilter(tag, at)
 	update := bson.D{
 		{
@@ -71,6 +82,7 @@ func (r Repository) ClaimReadyItems(
 			Value: bson.D{
 				Queue.Status.Eq(ports.ItemStatusDequeued),
 				Queue.UpdatedAt.Eq(at),
+				Queue.LeaseExpiresAt.Eq(&leaseExpiresAt),
 			},
 		},
 		{
@@ -108,6 +120,41 @@ func (r Repository) ClaimReadyItems(
 	}
 
 	return items, nil
+}
+
+// releaseExpiredLeases only sees items claimed with a lease, so items stuck before leases existed stay untouched.
+func (r Repository) releaseExpiredLeases(ctx context.Context, tag string) error {
+	now := time.Now()
+	if _, err := r.collection.UpdateMany(
+		ctx,
+		bson.D{
+			Queue.Tag.Eq(tag),
+			Queue.Status.Eq(ports.ItemStatusDequeued),
+			Queue.LeaseExpiresAt.Lte(&now),
+		},
+		statusUpdateDoc(ports.ItemStatusRetry, "worker lease expired"),
+	); err != nil {
+		return errors.Wrap(err, "failed to update expired queue items")
+	}
+
+	return nil
+}
+
+func (r Repository) RenewLeases(ctx context.Context, ids []bson.ObjectID) error {
+	leaseExpiresAt := time.Now().Add(leaseDuration)
+	if _, err := r.collection.UpdateMany(
+		ctx,
+		bson.D{
+			Queue.Id.In(ids...),
+			Queue.Status.Eq(ports.ItemStatusDequeued),
+			Queue.LeaseExpiresAt.Exists(true),
+		},
+		bson.D{{Key: "$set", Value: bson.D{Queue.LeaseExpiresAt.Eq(&leaseExpiresAt)}}},
+	); err != nil {
+		return errors.Wrap(err, "failed to renew queue leases")
+	}
+
+	return nil
 }
 
 func (r Repository) FindReadyItems(
@@ -204,7 +251,14 @@ func statusUpdateDoc(status ports.QueueItemStatus, message string) bson.D {
 		set = append(set, Queue.Message.Eq(message))
 	}
 
-	return bson.D{{Key: "$set", Value: set}}
+	return settleDoc(set)
+}
+
+func settleDoc(set bson.D) bson.D {
+	return bson.D{
+		{Key: "$set", Value: set},
+		{Key: "$unset", Value: bson.D{Queue.LeaseExpiresAt.Unset()}},
+	}
 }
 
 func (r Repository) BulkUpdateStatus(ctx context.Context, updates []ports.QueueItemStatusUpdate) error {
@@ -264,7 +318,7 @@ func (r Repository) RescheduleItem(
 	if _, err := r.collection.UpdateOne(
 		ctx,
 		bson.D{Queue.Id.Eq(id)},
-		bson.D{{Key: "$set", Value: set}},
+		settleDoc(set),
 	); err != nil {
 		return errors.Wrap(err, "failed to reschedule queue item")
 	}

@@ -167,72 +167,12 @@ func BindQuery(ctx fiber.Ctx, out any) error {
 			continue
 		}
 
-		// 6. Slices (e.g. []string, []AuditAction, etc.)
-		if targetType.Kind() == reflect.Slice {
-			elemKind := targetType.Elem().Kind()
-			if elemKind == reflect.String {
-				sliceVal := reflect.MakeSlice(targetType, len(values), len(values))
-				for idx, v := range values {
-					sliceVal.Index(idx).Set(reflect.ValueOf(v).Convert(targetType.Elem()))
-				}
-				fieldVal.Set(sliceVal)
-				continue
-			}
-		}
-
-		// 7. Strings and custom string types
-		if targetType.Kind() == reflect.String {
-			fieldVal.Set(reflect.ValueOf(firstVal).Convert(targetType))
-			continue
-		}
-		if targetType.Kind() == reflect.Pointer && targetType.Elem().Kind() == reflect.String {
-			converted := reflect.ValueOf(firstVal).Convert(targetType.Elem())
-			ptr := reflect.New(targetType.Elem())
-			ptr.Elem().Set(converted)
-			fieldVal.Set(ptr)
-			continue
-		}
-
-		// 8. Booleans
-		if targetType.Kind() == reflect.Bool {
-			b, err := strconv.ParseBool(firstVal)
-			if err == nil {
-				fieldVal.SetBool(b)
-			}
-			continue
-		}
-		if targetType.Kind() == reflect.Pointer && targetType.Elem().Kind() == reflect.Bool {
-			b, err := strconv.ParseBool(firstVal)
-			if err == nil {
-				fieldVal.Set(reflect.ValueOf(&b))
-			}
-			continue
-		}
-
-		// 9. Integers
-		if isIntKind(targetType.Kind()) {
-			n, err := strconv.ParseInt(firstVal, 10, 64)
-			if err == nil {
-				fieldVal.SetInt(n)
-			}
-			continue
-		}
-		if targetType.Kind() == reflect.Pointer && isIntKind(targetType.Elem().Kind()) {
-			n, err := strconv.ParseInt(firstVal, 10, 64)
-			if err == nil {
-				ptr := reflect.New(targetType.Elem())
-				ptr.Elem().SetInt(n)
-				fieldVal.Set(ptr)
-			}
-			continue
-		}
-
-		// 10. Floats
-		if targetType.Kind() == reflect.Float32 || targetType.Kind() == reflect.Float64 {
-			f, err := strconv.ParseFloat(firstVal, 64)
-			if err == nil {
-				fieldVal.SetFloat(f)
-			}
+		// 6. Scalars, pointers to scalars and slices of scalars
+		if err := setValue(fieldVal, values); err != nil {
+			return serviceerrors.NewServiceError(
+				serviceerrors.ServiceErrorCodeValidation,
+				errors.Errorf("invalid value for %s", field.Name),
+			).AddError(candidates[0], "must be a valid "+scalarName(targetType), err)
 		}
 	}
 
@@ -249,8 +189,77 @@ func BindQuery(ctx fiber.Ctx, out any) error {
 	return nil
 }
 
-func isIntKind(k reflect.Kind) bool {
-	return k == reflect.Int || k == reflect.Int8 || k == reflect.Int16 || k == reflect.Int32 || k == reflect.Int64
+// setValue leaves fields of unsupported kinds untouched.
+func setValue(target reflect.Value, values []string) error {
+	switch target.Kind() {
+	case reflect.Pointer:
+		elem := reflect.New(target.Type().Elem())
+		if !isScalarKind(elem.Elem().Kind()) {
+			return nil
+		}
+		if err := setValue(elem.Elem(), values); err != nil {
+			return err
+		}
+		target.Set(elem)
+	case reflect.Slice:
+		if !isScalarKind(target.Type().Elem().Kind()) {
+			return nil
+		}
+		slice := reflect.MakeSlice(target.Type(), len(values), len(values))
+		for i := range values {
+			if err := setValue(slice.Index(i), values[i:i+1]); err != nil {
+				return err
+			}
+		}
+		target.Set(slice)
+	case reflect.String:
+		target.SetString(values[0])
+	case reflect.Bool:
+		b, err := strconv.ParseBool(values[0])
+		if err != nil {
+			return errors.Wrap(err, "failed to parse boolean")
+		}
+		target.SetBool(b)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, err := strconv.ParseInt(values[0], 10, target.Type().Bits())
+		if err != nil {
+			return errors.Wrap(err, "failed to parse integer")
+		}
+		target.SetInt(n)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		n, err := strconv.ParseUint(values[0], 10, target.Type().Bits())
+		if err != nil {
+			return errors.Wrap(err, "failed to parse unsigned integer")
+		}
+		target.SetUint(n)
+	case reflect.Float32, reflect.Float64:
+		f, err := strconv.ParseFloat(values[0], target.Type().Bits())
+		if err != nil {
+			return errors.Wrap(err, "failed to parse number")
+		}
+		target.SetFloat(f)
+	}
+
+	return nil
+}
+
+func isScalarKind(k reflect.Kind) bool {
+	return k == reflect.String || (k >= reflect.Bool && k <= reflect.Float64 && k != reflect.Uintptr)
+}
+
+func scalarName(t reflect.Type) string {
+	if t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice {
+		t = t.Elem()
+	}
+
+	switch t.Kind() {
+	case reflect.Bool:
+		return "boolean"
+	case reflect.Float32, reflect.Float64:
+		return "number"
+	default:
+		return "integer"
+	}
 }
 
 func parseDateValue(val string) (time.Time, error) {

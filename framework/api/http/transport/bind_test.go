@@ -18,15 +18,15 @@ import (
 type CustomAction string
 
 type TestFilter struct {
-	Actions     []CustomAction  `query:"action"`
-	BookingID   bson.ObjectID   `query:"booking_id"`
-	PropertyID  *bson.ObjectID  `query:"property_id"`
-	RoomIDs     []bson.ObjectID `query:"room_ids"`
-	From        *time.Time      `query:"from"`
-	To          time.Time       `query:"to"`
-	Status      string          `query:"status"`
-	MaxCount    int             `query:"max_count"`
-	IsActive    bool            `query:"is_active"`
+	Actions    []CustomAction  `query:"action"`
+	BookingID  bson.ObjectID   `query:"booking_id"`
+	PropertyID *bson.ObjectID  `query:"property_id"`
+	RoomIDs    []bson.ObjectID `query:"room_ids"`
+	From       *time.Time      `query:"from"`
+	To         time.Time       `query:"to"`
+	Status     string          `query:"status"`
+	MaxCount   int             `query:"max_count"`
+	IsActive   bool            `query:"is_active"`
 }
 
 func TestBindQuery_Success(t *testing.T) {
@@ -132,3 +132,48 @@ func TestBindQuery_Defaults(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
+type ScalarFilter struct {
+	Active *bool    `query:"active"`
+	Small  int8     `query:"small"`
+	Size   uint     `query:"size"`
+	Price  *float64 `query:"price"`
+	Years  []int    `query:"years"`
+}
+
+func TestBindQuery_Scalars(t *testing.T) {
+	tests := map[string]bool{
+		"active=false&small=-5&size=7&price=1.5&years=2025,2026": true,
+		"active=":      true,
+		"active=maybe": false,
+		"small=300":    false,
+		"size=-1":      false,
+		"price=free":   false,
+		"years=2025,x": false,
+	}
+
+	for query, valid := range tests {
+		t.Run(query, func(t *testing.T) {
+			var filter ScalarFilter
+			var bindErr error
+			app := fiber.New()
+			app.Get("/", func(c fiber.Ctx) error {
+				bindErr = transport.BindQuery(c, &filter)
+				return nil
+			})
+			_, err := app.Test(httptest.NewRequest(http.MethodGet, "/?"+query, nil))
+			assert.NoError(t, err)
+
+			if !valid {
+				var serr *serviceerrors.ServiceError
+				assert.True(t, errors.As(bindErr, &serr))
+				assert.Len(t, serr.Violations, 1)
+				return
+			}
+			assert.NoError(t, bindErr)
+			if filter.Active != nil {
+				assert.Equal(t, 1.5, *filter.Price)
+				assert.Equal(t, ScalarFilter{Active: new(false), Small: -5, Size: 7, Price: filter.Price, Years: []int{2025, 2026}}, filter)
+			}
+		})
+	}
+}

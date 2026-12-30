@@ -7,18 +7,20 @@ import (
 )
 
 type QueueModel struct {
-	Id          bson.ObjectID   `bson:"_id" json:"id"`
-	Data        any             `bson:"data" json:"data"`
-	Tag         string          `bson:"tag" json:"tag"`
-	ActionType  ActionType      `bson:"action_type" json:"action_type"`
-	Message     string          `bson:"message" json:"message"`
-	Status      QueueItemStatus `bson:"status" json:"status"`
-	Priority    Priority        `bson:"priority" json:"priority"`
+	Id         bson.ObjectID   `bson:"_id" json:"id"`
+	Data       any             `bson:"data" json:"data"`
+	Tag        string          `bson:"tag" json:"tag"`
+	ActionType ActionType      `bson:"action_type" json:"action_type"`
+	Message    string          `bson:"message" json:"message"`
+	Status     QueueItemStatus `bson:"status" json:"status"`
+	Priority   Priority        `bson:"priority" json:"priority"`
 
 	ScheduledAt *time.Time `bson:"scheduled_at" json:"scheduled_at"`
-	Attempts    int        `bson:"attempts" json:"attempts"`
-	CreatedAt   time.Time  `bson:"created_at" json:"created_at"`
-	UpdatedAt   time.Time  `bson:"updated_at" json:"updated_at"`
+	// LeaseExpiresAt is set while a worker holds the item; an expired lease returns it to the queue.
+	LeaseExpiresAt *time.Time `bson:"lease_expires_at,omitempty" json:"-"`
+	Attempts       int        `bson:"attempts" json:"attempts"`
+	CreatedAt      time.Time  `bson:"created_at" json:"created_at"`
+	UpdatedAt      time.Time  `bson:"updated_at" json:"updated_at"`
 }
 
 func (m QueueModel) CollectionName() string {

@@ -261,7 +261,7 @@ func (p PlanType) IsValid() bool {
   responses. No business rules.
 - `at := hextransport.RequestTime(c)` once per request; never `time.Now()`.
 - Bind via `hextransport.Bind(c, &req)` or `hextransport.BindQuery(c, &req)`. DTOs may use `time.Time` and typed enums.
-- Pagination: `hextransport.ParsePaginationParamsContext(c, [defaultAmount])`.
+- Pagination: `hextransport.ParsePaginationParamsContext(c, [defaultAmount])`; client `amount` is capped at 100.
 - Keep each endpoint together: `<MethodName>Request`, `<MethodName>Response`, then the method.
 - With data: `hextransport.NewSuccessResponse(<MethodName>Response{...}).ToJSON(c)`.
 - Without data: `hextransport.NewSuccessResponse().ToJSON(c)`; never define empty response structs.

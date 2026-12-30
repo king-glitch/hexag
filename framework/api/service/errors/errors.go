@@ -14,14 +14,15 @@ var (
 type Violation struct {
 	Code    ServiceErrorCode `json:"code"`
 	Message string           `json:"message"`
-	Stack   string           `json:"stack,omitempty"`
+	// Stack is for logs only; it can hold database and infrastructure details.
+	Stack string `json:"-"`
 }
 
 type ServiceError struct {
 	StatusCode int                  `json:"-"`
 	Message    string               `json:"message"`
 	Code       ServiceErrorCode     `json:"code"`
-	Stack      string               `json:"stack,omitempty"`
+	Stack      string               `json:"-"` // logs only, see Violation.Stack
 	Violations map[string]Violation `json:"violations,omitempty"`
 
 	cause error

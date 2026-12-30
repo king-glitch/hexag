@@ -2,15 +2,18 @@ package httpx_test
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 
 	hexhttpx "github.com/king-glitch/hexag/framework/api/http"
+	serviceerrors "github.com/king-glitch/hexag/framework/api/service/errors"
 )
 
 func TestNew_DefaultConfig(t *testing.T) {
@@ -178,4 +181,41 @@ func TestNew_RecoversHandlerPanic(t *testing.T) {
 	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/panic", nil))
 	require.NoError(t, err)
 	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+}
+
+func TestNew_HidesInternalErrorDetails(t *testing.T) {
+	var logs bytes.Buffer
+	logger := zerolog.New(&logs)
+	secret := errors.New("dial tcp 10.0.0.5: password rejected")
+	app := hexhttpx.New(&logger, func(api fiber.Router) {
+		api.Get("/internal", func(fiber.Ctx) error {
+			return serviceerrors.NewServiceErrorFromCause(secret, "failed to load")
+		})
+		api.Get("/plain", func(fiber.Ctx) error { return secret })
+		api.Get("/invalid", func(fiber.Ctx) error {
+			return serviceerrors.NewServiceError(
+				serviceerrors.ServiceErrorCodeValidation,
+				errors.New("invalid profile"),
+			).AddError("email", "must be a valid email", secret)
+		})
+	})
+
+	get := func(path string) string {
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1"+path, nil))
+		require.NoError(t, err)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return string(body)
+	}
+
+	for _, path := range []string{"/internal", "/plain"} {
+		logs.Reset()
+		require.JSONEq(t, `{"data":{},"errors":{"message":"internal server error","code":"Service.Internal.Error"}}`, get(path))
+		require.Contains(t, logs.String(), "password rejected")
+	}
+
+	invalid := get("/invalid")
+	require.NotContains(t, invalid, "password rejected")
+	require.Contains(t, invalid, "invalid profile")
+	require.Contains(t, invalid, "must be a valid email")
 }
