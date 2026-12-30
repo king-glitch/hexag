@@ -33,7 +33,7 @@ This loop prevents that. Follow it on every step, not once per session.
    generic Go idioms.
 3. **Edit small.** Change one layer or one feature slice per step.
 4. **Verify every step.** Run `make verify` after each step, not only at the end. Fix every violation before the next
-   edit. Never defer fixes. Claude Code (`.claude/settings.json`) and Antigravity (`.agents/hooks.json`) hooks call
+   edit. Never defer fixes. Antigravity (`.agents/hooks.json`) hooks call
    `hexag hook`, which runs it automatically; treat a hook failure as blocking. Install the CLI so hooks find it:
    `go install github.com/king-glitch/hexag/cmd/hexag@latest`.
 5. **Check blind spots.** `make verify` cannot see some rules. Check them by hand before you mark a step done.

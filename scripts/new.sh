@@ -64,6 +64,9 @@ cp "$DEST_DIR/.env.example" "$DEST_DIR/.env"
   go mod download
   echo "go generate ./internal/ports/..."
   (cd internal/ports && go generate ./...)
+  echo "go get go@latest && go get -u -t ./..."
+  go get go@latest
+  go get -u -t ./...
   echo "go mod tidy"
   go mod tidy
 )

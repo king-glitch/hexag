@@ -435,6 +435,7 @@ The `hexag` CLI tool (`scripts/hexag` or symlinked `bin/hexag`) manages projects
 
 ```bash
 # 1. Scaffold a brand new project (Mongo default, or Postgres with --db postgres)
+#    on the latest Go version and package versions
 hexag new github.com/my-org/my-service ~/dev/my-service my_db
 hexag new --db postgres github.com/my-org/my-service ~/dev/my-service my_db
 

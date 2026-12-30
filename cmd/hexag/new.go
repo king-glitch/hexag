@@ -137,9 +137,11 @@ func runNew(args []string) error {
 		}
 	}
 
-	// Run go mod download & go mod tidy
+	// The template pins are a fallback for when these upgrades fail, e.g. offline.
+	fmt.Println("Upgrading to the latest Go version and packages...")
 	cmds := [][]string{
-		{"go", "mod", "download"},
+		{"go", "get", "go@latest"},
+		{"go", "get", "-u", "-t", "./..."},
 		{"go", "mod", "tidy"},
 	}
 
