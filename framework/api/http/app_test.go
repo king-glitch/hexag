@@ -166,3 +166,16 @@ func TestNew_WithStreamRequestBody(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
+
+func TestNew_RecoversHandlerPanic(t *testing.T) {
+	logger := zerolog.Nop()
+	app := hexhttpx.New(&logger, func(api fiber.Router) {
+		api.Get("/panic", func(fiber.Ctx) error {
+			panic("boom")
+		})
+	})
+
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/v1/panic", nil))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+}

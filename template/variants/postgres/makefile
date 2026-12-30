@@ -1,4 +1,4 @@
-.PHONY: run test mockery bruno verify build migrate-diff migrate migrate-drift
+.PHONY: run test mockery bruno verify build sqlc migrate-new migrate
 
 run:
 	go run ./commands
@@ -18,11 +18,12 @@ verify:
 build:
 	CGO_ENABLED=0 go build -o bin/api ./commands
 
-migrate-diff:
-	go run ./commands/migrate diff $(NAME)
+sqlc:
+	go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0 generate
+
+migrate-new:
+	@test -n "$(NAME)" || { echo "usage: make migrate-new NAME=add_something"; exit 1; }
+	@file="migrations/$$(date -u +%Y%m%d%H%M%S)_$(NAME).up.sql"; touch "$$file" && echo "created $$file"
 
 migrate:
-	@set -a && [ -f .env ] && . ./.env; set +a; go run ./commands/migrate up
-
-migrate-drift:
-	@set -a && [ -f .env ] && . ./.env; set +a; go run ./commands/migrate drift
+	go run ./commands/migrate

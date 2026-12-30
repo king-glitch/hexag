@@ -181,6 +181,7 @@ func isInternalPath(slashPath string) bool {
 
 func isGeneratedPath(slashPath string) bool {
 	return strings.Contains(slashPath, "/adapters/database/mongo/models/") ||
+		strings.Contains(slashPath, "/adapters/database/postgres/sqlc/generated/") ||
 		strings.Contains(slashPath, "/ports/mocks/")
 }
 
@@ -261,17 +262,9 @@ func (v *Verifier) checkAST(filePath string, f *ast.File) {
 		strings.Contains(slashPath, "/constant/") ||
 		strings.Contains(slashPath, "/constants/")
 
-	antAlias := ""
 	importedPackages := make(map[string]bool)
 	for _, imp := range f.Imports {
 		pathVal := strings.Trim(imp.Path.Value, `"`)
-		if pathVal == "github.com/skudra-go/ant" {
-			if imp.Name == nil {
-				antAlias = "ant"
-			} else if imp.Name.Name != "_" && imp.Name.Name != "." {
-				antAlias = imp.Name.Name
-			}
-		}
 		if imp.Name != nil {
 			importedPackages[imp.Name.Name] = true
 		} else {
@@ -320,7 +313,7 @@ func (v *Verifier) checkAST(filePath string, f *ast.File) {
 			v.checkFuncDecl(filePath, node, isInternal, isServiceDir, isEndpointDir, isPortsDomain)
 
 		case *ast.CallExpr:
-			v.checkCallExpr(filePath, node, isInternal, isServiceDir, isEndpointDir, isMongoDatabaseDir, antAlias, importedPackages)
+			v.checkCallExpr(filePath, node, isInternal, isServiceDir, isEndpointDir, isMongoDatabaseDir, importedPackages)
 
 		case *ast.BinaryExpr:
 			v.checkBinaryExpr(filePath, node, isInternal, isServiceDir)
@@ -949,7 +942,7 @@ func (v *Verifier) checkStructAccessorConsistency(filePath string, structFields 
 }
 
 
-func (v *Verifier) checkCallExpr(filePath string, call *ast.CallExpr, isInternal, isServiceDir, isEndpointDir, isMongoDatabaseDir bool, antAlias string, importedPackages map[string]bool) {
+func (v *Verifier) checkCallExpr(filePath string, call *ast.CallExpr, isInternal, isServiceDir, isEndpointDir, isMongoDatabaseDir bool, importedPackages map[string]bool) {
 	pos := v.fset.Position(call.Pos())
 
 	// time.Now() is checked per-function in checkTimeNow, not per-call here.
@@ -980,11 +973,6 @@ func (v *Verifier) checkCallExpr(filePath string, call *ast.CallExpr, isInternal
 				)
 			}
 		}
-	}
-
-	// Check raw column/query string literals in ant calls
-	if isInternal && antAlias != "" {
-		v.checkAntStringLiterals(pos, call, antAlias)
 	}
 
 	// Check abbreviated getter method calls (e.g. .GetConnectionRepo())
@@ -1749,54 +1737,5 @@ func isBuiltinGoType(t string) bool {
 		return true
 	default:
 		return false
-	}
-}
-
-var antProbeCallNames = map[string]bool{
-	"Eq": true, "Ne": true, "Gt": true, "Gte": true, "Lt": true, "Lte": true,
-	"Between": true, "In": true, "NotIn": true, "Like": true, "ILike": true,
-	"IsNull": true, "IsNotNull": true, "Set": true, "Inc": true,
-	"Contains": true, "IContains": true, "StartsWith": true, "EndsWith": true,
-	"F": true,
-}
-
-var antQueryMethodNames = map[string]bool{
-	"Where": true, "OrderBy": true, "OrderByDesc": true,
-	"ThenBy": true, "ThenByDesc": true,
-	"Include": true, "IncludeOne": true, "OnConflict": true,
-}
-
-func (v *Verifier) checkAntStringLiterals(pos token.Position, call *ast.CallExpr, antAlias string) {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || len(call.Args) == 0 {
-		return
-	}
-
-	lit, isLit := call.Args[0].(*ast.BasicLit)
-	if !isLit || lit.Kind != token.STRING {
-		return
-	}
-
-	if recv, ok := sel.X.(*ast.Ident); ok && recv.Name == antAlias {
-		if antProbeCallNames[sel.Sel.Name] {
-			v.addViolation(
-				pos,
-				"SQL / ant",
-				"Columns in ant queries must be named via probes (&ports.<Models>.<Field>), never raw column/query strings.",
-				fmt.Sprintf("Raw string literal %s passed to %s.%s(...).", lit.Value, antAlias, sel.Sel.Name),
-				"Replace the string literal with a probe pointer (e.g. &ports.Examples.Name).",
-			)
-		}
-		return
-	}
-
-	if antQueryMethodNames[sel.Sel.Name] {
-		v.addViolation(
-			pos,
-			"SQL / ant",
-			"Columns in ant queries must be named via probes (&ports.<Models>.<Field>), never raw column/query strings.",
-			fmt.Sprintf("Raw string literal %s passed to .%s(...).", lit.Value, sel.Sel.Name),
-			"Replace the string literal with an ant condition/probe (e.g. ant.Eq(&ports.Examples.Name, ...)).",
-		)
 	}
 }

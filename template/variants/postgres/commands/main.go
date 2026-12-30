@@ -11,7 +11,6 @@ import (
 	hexsql "github.com/king-glitch/hexag/framework/sql"
 	"github.com/rs/zerolog"
 
-	postgresadapter "{{MODULE_PATH}}/internal/adapters/database/postgres"
 	exampleadapter "{{MODULE_PATH}}/internal/adapters/database/postgres/repository/example"
 	fiberadapter "{{MODULE_PATH}}/internal/adapters/endpoint/fiber"
 	"{{MODULE_PATH}}/internal/adapters/endpoint/fiber/routes"
@@ -38,15 +37,15 @@ func main() {
 		logger.Fatal().Err(err).Msg("failed to load config")
 	}
 
-	db, err := postgresadapter.Open(ctx, config.DatabaseURL)
+	pool, err := hexsql.OpenPostgres(ctx, config.DatabaseURL)
 	if err != nil {
 		logger.Fatal().Err(err).Msg("failed to connect to postgres")
 	}
 
-	txRunner := hexsql.NewRunner(db)
+	txRunner := hexsql.NewRunner(pool)
 	serviceContext := domaincontext.New(config, logger, txRunner)
 
-	exampleRepository := exampleadapter.NewRepository(db)
+	exampleRepository := exampleadapter.NewRepository(pool)
 
 	es := exampleservice.NewService(serviceContext, exampleRepository)
 
@@ -83,11 +82,8 @@ func main() {
 		logger.Info().Msg("http server shut down")
 	}
 
-	if err := db.Close(); err != nil {
-		logger.Error().Err(err).Msg("failed to close postgres database")
-	} else {
-		logger.Info().Msg("postgres database closed")
-	}
+	pool.Close()
+	logger.Info().Msg("postgres database closed")
 
 	logger.Info().Msg("shutdown complete")
 }

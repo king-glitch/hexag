@@ -33,14 +33,9 @@ func (s Service) Get(ctx context.Context, id int64) (ports.Example, *serviceerro
 }
 
 func (s Service) Create(ctx context.Context, name string, at time.Time) (ports.Example, *serviceerrors.ServiceError) {
-	id, err := s.repository.Create(ctx, ports.Example{Name: name}, at)
+	created, err := s.repository.Create(ctx, ports.Example{Name: name}, at)
 	if err != nil {
 		return ports.Example{}, serviceerrors.NewServiceErrorFromCause(errors.Wrap(err, "failed to create example"), "Failed to create example")
-	}
-
-	created, err := s.repository.Get(ctx, id)
-	if err != nil {
-		return ports.Example{}, serviceerrors.NewServiceErrorFromCause(errors.Wrap(err, "failed to load created example"), "Failed to load created example")
 	}
 
 	return created, nil

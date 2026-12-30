@@ -1,6 +1,6 @@
 # hexag
 
-A modular, zero-magic hexagonal architecture framework for Go 1.27+ services backed by MongoDB or PostgreSQL (`ant`) and Fiber.
+A modular, zero-magic hexagonal architecture framework for Go 1.27+ services backed by MongoDB or PostgreSQL (`sqlc` + `pgx`) and Fiber.
 
 `hexag` provides domain-agnostic infrastructure across pure hexagonal layers. Downstream services depend inward on interfaces, while domain business logic remains 100% pure and decoupled from transport and storage adapters.
 
@@ -66,7 +66,7 @@ ServiceContext -> DB -> adapters -> services -> hexhttpx.New
 | `framework/api/shared/env` | Generic `env:"..."` struct parsing (`LoadEnv`, `LoadConfigFromEnv`) |
 | `framework/api/http` | Fiber setup (`hexhttpx.New`), CORS, request logger, validator, and transport (`Bind`, `BindQuery`, `RequestTime`, `NewSuccessResponse`) |
 | `framework/mongo` | Query field builders (`Field[T]`, `NewField`), transaction runner (`Runner`, `NewRunner`) |
-| `framework/sql` | Postgres/ant helpers: `Open`, `OpenPostgres`, `NewRunner` (`ant.InTx`), `MapNotFound`, `MigratePostgres`, `RunMigratePostgres` |
+| `framework/sql` | Postgres helpers for `sqlc` + `pgx/v5`: `OpenPostgres`, `Conn`, `NewRunner`, `MapNotFound`, `Migrate` |
 | `framework/queue` | MongoDB queue repository, queue service, item lifecycle, worker executor, and indexes |
 | `framework/cmd/mongogen` | AST-based MongoDB type-safe query field generation |
 | `framework/cmd/brunogen` | AST-based Bruno API client collection and Markdown API reference (`docs/API.md`) generation |
@@ -316,33 +316,36 @@ func (r Repository) Create(ctx context.Context, m ports.ItemModel, at time.Time)
 
 ### `framework/sql`
 
-PostgreSQL / SQL adapter built on `github.com/skudra-go/ant` and `pgx`.
+PostgreSQL adapter for `sqlc`-generated queries on native `pgx/v5`. No ORM and no `database/sql`.
 
 ```go
-import (
-    hexsql "github.com/king-glitch/hexag/framework/sql"
-    "github.com/skudra-go/ant"
-)
+import hexsql "github.com/king-glitch/hexag/framework/sql"
 
-type DB struct {
-    ant.Context
-    Examples ant.Table[ports.Example]
-}
+// Open the pool and wire the transaction runner in commands/main.go.
+// Tune the pool in the DSN: ?pool_max_conns=20&pool_max_conn_lifetime=30m
+pool, err := hexsql.OpenPostgres(ctx, config.DatabaseURL)
+txRunner := hexsql.NewRunner(pool)
 
-// Open Postgres DB and wire transaction runner in commands/main.go
-db, err := hexsql.OpenPostgres[DB](ctx, config.DatabaseURL)
-txRunner := hexsql.NewRunner(db)
-
-// Map ant.ErrNotFound to domain sentinel in Repository
-example, err := r.db.Examples.NoTracking().Where(ant.Eq(&ports.Examples.ID, id)).First(ctx)
+// In a repository, Conn returns the transaction in ctx, or the pool outside one.
+row, err := generated.New(hexsql.Conn(ctx, r.pool)).GetExample(ctx, id)
 if err != nil {
     return ports.Example{}, errors.Wrap(hexsql.MapNotFound(err, ports.ErrExampleNotFound), "failed to find example")
 }
 
-// One-line migrate CLI in commands/migrate/main.go
-func main() {
-    hexsql.MigratePostgres[postgresadapter.DB]()
-}
+// Apply pending *.up.sql files in commands/migrate/main.go.
+err = hexsql.Migrate(ctx, pool, migrations.Files)
+```
+
+Workflow: `make migrate-new NAME=add_pin`, write the SQL, `make migrate`, add queries to
+`internal/adapters/database/postgres/sqlc/queries/`, `make sqlc`.
+
+Upgrading from v0.0.47: the ant API (`Open`, `MigratePostgres`, `RunMigratePostgres`) is gone. A project that still
+uses ant should call `ant` and `ant/migrate` directly. `Migrate` records files in `schema_migration` and does not read
+`ant_migrations`, so mark files ant already applied before the first run:
+
+```sql
+CREATE TABLE schema_migration (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO schema_migration (name) VALUES ('0001_initial.up.sql');
 ```
 
 ---

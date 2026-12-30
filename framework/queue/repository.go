@@ -96,6 +96,11 @@ func (r Repository) ClaimReadyItems(
 				break
 			}
 
+			// Items claimed so far are already marked dequeued; dropping them would strand them.
+			if len(items) > 0 {
+				break
+			}
+
 			return nil, errors.Wrap(err, "failed to claim ready queue item")
 		}
 

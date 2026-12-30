@@ -4,38 +4,55 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	hexsql "github.com/king-glitch/hexag/framework/sql"
 	"github.com/pkg/errors"
-	"github.com/skudra-go/ant"
 
-	"{{MODULE_PATH}}/internal/adapters/database/postgres"
+	"{{MODULE_PATH}}/internal/adapters/database/postgres/sqlc/generated"
 	"{{MODULE_PATH}}/internal/ports"
 )
 
 type Repository struct {
-	db *postgres.DB
+	pool *pgxpool.Pool
 }
 
-func NewRepository(db *postgres.DB) ports.ExampleRepository {
-	return Repository{db: db}
+func NewRepository(pool *pgxpool.Pool) ports.ExampleRepository {
+	return Repository{pool: pool}
 }
 
-func (r Repository) Create(ctx context.Context, example ports.Example, at time.Time) (int64, error) {
-	example.CreatedAt = at
-	example.UpdatedAt = at
+func (r Repository) queries(ctx context.Context) *generated.Queries {
+	return generated.New(hexsql.Conn(ctx, r.pool))
+}
 
-	if err := r.db.Examples.Insert(ctx, &example); err != nil {
-		return 0, errors.Wrap(err, "failed to insert example")
+func (r Repository) Create(ctx context.Context, example ports.Example, at time.Time) (ports.Example, error) {
+	row, err := r.queries(ctx).CreateExample(
+		ctx,
+		generated.CreateExampleParams{
+			Name: example.Name,
+			At:   at,
+		},
+	)
+	if err != nil {
+		return ports.Example{}, errors.Wrap(err, "failed to insert example")
 	}
 
-	return example.ID, nil
+	return mapExample(row), nil
 }
 
 func (r Repository) Get(ctx context.Context, id int64) (ports.Example, error) {
-	example, err := r.db.Examples.NoTracking().Where(ant.Eq(&ports.Examples.ID, id)).First(ctx)
+	row, err := r.queries(ctx).GetExample(ctx, id)
 	if err != nil {
 		return ports.Example{}, errors.Wrap(hexsql.MapNotFound(err, ports.ErrExampleNotFound), "failed to find example")
 	}
 
-	return *example, nil
+	return mapExample(row), nil
+}
+
+func mapExample(row generated.Example) ports.Example {
+	return ports.Example{
+		ID:        row.ID,
+		Name:      row.Name,
+		CreatedAt: row.CreatedAt,
+		UpdatedAt: row.UpdatedAt,
+	}
 }

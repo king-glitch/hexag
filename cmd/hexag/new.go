@@ -156,7 +156,7 @@ func runNew(args []string) error {
 	ensureCodegraph(absDest)
 
 	if *dbType == "postgres" {
-		fmt.Printf("\nDone! Next steps:\n  cd %s\n  go build ./...\n  # edit internal/ports/domain.go\n  # make migrate-diff NAME=init\n  # make verify\n", destDir)
+		fmt.Printf("\nDone! Next steps:\n  cd %s\n  go build ./...\n  make migrate\n  # edit migrations/ and sqlc/queries/, then make sqlc\n  # make verify\n", destDir)
 	} else {
 		fmt.Printf("\nDone! Next steps:\n  cd %s\n  go build ./...\n  # edit internal/ports/domain.go\n  # make generate\n  # make verify\n", destDir)
 	}

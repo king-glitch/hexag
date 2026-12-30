@@ -151,11 +151,19 @@ func (q Service) dequeue(
 		return errors.Wrap(err, "failed to claim ready queue items")
 	}
 
+	// A claimed item must be settled even when shutdown cancels ctx, or it stays dequeued forever.
+	settleCtx := context.WithoutCancel(ctx)
+	settle := func(id bson.ObjectID, status ports.QueueItemStatus, message string) {
+		if err := q.repository.UpdateStatus(settleCtx, id, status, message); err != nil {
+			q.logger().Error().Err(err).Str("id", id.Hex()).Msg("failed to update queue item status")
+		}
+	}
+
 	for _, item := range items {
 		transformed, err := q.transformer.Transform(item)
 		if err != nil {
 			q.logger().Error().Err(err).Str("id", item.Id.Hex()).Msg("failed to transform queue item")
-			_ = q.repository.UpdateStatus(ctx, item.Id, ports.ItemStatusFailed, err.Error())
+			settle(item.Id, ports.ItemStatusFailed, err.Error())
 
 			continue
 		}
@@ -163,7 +171,7 @@ func (q Service) dequeue(
 		status, err := process(item, transformed)
 		if err != nil {
 			q.logger().Error().Err(err).Str("id", item.Id.Hex()).Msg("failed to process queue item")
-			_ = q.repository.UpdateStatus(ctx, item.Id, ports.ItemStatusFailed, err.Error())
+			settle(item.Id, ports.ItemStatusFailed, err.Error())
 
 			continue
 		}
@@ -175,18 +183,18 @@ func (q Service) dequeue(
 					Int("attempts", item.Attempts).
 					Msg("max retry attempts reached for queue item")
 
-				_ = q.repository.UpdateStatus(ctx, item.Id, ports.ItemStatusFailed, "max retry attempts reached")
+				settle(item.Id, ports.ItemStatusFailed, "max retry attempts reached")
 			} else {
 				nextSchedule := at.Add(q.retryBackoff(item.Attempts))
-				_ = q.repository.RescheduleItem(ctx, item.Id, nextSchedule, "")
+				if err := q.repository.RescheduleItem(settleCtx, item.Id, nextSchedule, ""); err != nil {
+					q.logger().Error().Err(err).Str("id", item.Id.Hex()).Msg("failed to reschedule queue item")
+				}
 			}
 
 			continue
 		}
 
-		if err := q.repository.UpdateStatus(ctx, item.Id, status, ""); err != nil {
-			q.logger().Error().Err(err).Str("id", item.Id.Hex()).Msg("failed to update queue item status")
-		}
+		settle(item.Id, status, "")
 	}
 
 	return nil

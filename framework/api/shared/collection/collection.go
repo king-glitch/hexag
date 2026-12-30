@@ -24,12 +24,17 @@ func NewCollection[T any](items []T, total int64, perPage int) Collection[T] {
 		items = make([]T, 0)
 	}
 
+	totalPages := 0
+	if perPage > 0 {
+		totalPages = int(math.Ceil(float64(total) / float64(perPage)))
+	}
+
 	return Collection[T]{
 		Collection: items,
 		Count:      int64(len(items)),
 		Meta: Meta{
 			Total:      total,
-			TotalPages: int(math.Ceil(float64(total) / float64(perPage))),
+			TotalPages: totalPages,
 		},
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
+	"github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog"
 
@@ -138,6 +139,7 @@ func New(logger *zerolog.Logger, mount func(api fiber.Router), opts ...Option) *
 		MaxAge:           cfg.CORS.MaxAge,
 	}))
 	app.Use(middleware.NewLoggerMiddleware(logger))
+	app.Use(recover.New())
 
 	mount(app.Group("/api/v1"))
 
