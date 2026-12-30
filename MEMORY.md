@@ -39,7 +39,7 @@ Hand-off state for the next agent. Rules: `AGENTS.md`.
 - `framework/ports` importing `bson` is accepted: it links only the bson codec (about 0.3 MB of a 28.8 MB Postgres binary), not the Mongo client, and moving it would break every Mongo project.
 - `hexag new` upgrades (v0.0.50): scaffolding runs `go get go@latest`, `go get -u -t ./...` and `go mod tidy`; template `go.mod` pins are only the offline fallback. The template no longer ships `.claude/settings.json` and `hexag update` no longer installs it; `hexag hook claude` stays for projects that already have the file.
 - v0.0.51: root `CLAUDE.md` removed on purpose, `AGENTS.md` is the only rules file; dependencies upgraded and the minimum Go version is now 1.27.5. The Go proxy can take a while to list a new tag, so `hexag new` from a fresh release may warn until it does.
-- `hexag new` into a non-empty folder (v0.0.52): allowed unless a template file already exists there; it then lists the conflicts and changes nothing. An existing `.gitignore` is merged and an existing `.env` is kept. `scripts/new.sh` follows the same rules.
+- `hexag new` into a non-empty folder (v0.0.53; v0.0.52 is retracted, its CLI does not compile): allowed unless a template file already exists there; it then lists the conflicts and changes nothing. An existing `.gitignore` is merged and an existing `.env` is kept. `scripts/new.sh` follows the same rules.
 
 ## Hard-won facts
 
